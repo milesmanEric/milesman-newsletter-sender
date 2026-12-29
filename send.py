@@ -65,6 +65,28 @@ def due_posts(posts, now, min_age=MIN_AGE, max_age=MAX_AGE):
     return sorted(due, key=lambda p: p["date"])
 
 
+def photo_name(tag):
+    """File name without WordPress's size and copy suffixes."""
+    src = re.search(r'\ssrc="([^"?]+)', tag)
+    name = src.group(1).rsplit("/", 1)[-1].rsplit(".", 1)[0].lower() if src else tag
+    while True:
+        short = re.sub(r"-(\d+x\d+|\d{1,2}|\d{10,})$", "", name)
+        if short == name:
+            return name
+        name = short
+
+
+def drop_repeated_featured(content):
+    """The feed puts the featured photo above the post. Drop it if the post has it too."""
+    featured = re.search(
+        r"(?:<a\b[^>]*>\s*)?(<img\b[^>]*webfeedsFeaturedVisual[^>]*>)(?:\s*</a>)?", content)
+    if not featured:
+        return content
+    rest = content[:featured.start()] + content[featured.end():]
+    others = {photo_name(t) for t in re.findall(r"<img\b[^>]*>", rest)}
+    return rest if photo_name(featured.group(1)) in others else content
+
+
 def fit_images(content, width=496):
     """Outlook ignores CSS max-width, so cap images with attributes."""
     def fix(match):
@@ -86,7 +108,7 @@ def render(post, template):
         "{{DATE}}": f"{local:%B} {local.day}, {local.year}",
         "{{URL}}": html.escape(post["url"]),
         "{{TITLE}}": html.escape(html.unescape(post["title"])),
-        "{{CONTENT}}": fit_images(post["content"]),
+        "{{CONTENT}}": fit_images(drop_repeated_featured(post["content"])),
     }
     # One pass, so text inside a post is never treated as a placeholder.
     return re.sub(r"\{\{[A-Z]+\}\}", lambda m: values.get(m.group(0), m.group(0)), template)

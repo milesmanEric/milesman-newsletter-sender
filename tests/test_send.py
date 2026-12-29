@@ -58,6 +58,16 @@ class Rendering(unittest.TestCase):
         out = send.render(post(content="<p>{{URL}}</p>"), TEMPLATE)
         self.assertIn("<p>{{URL}}</p>", out)
 
+    def test_featured_photo_repeated_in_the_post_is_shown_once(self):
+        top = '<a href="/p"><img src="/u/cup-3-869x1024.jpg" class="webfeedsFeaturedVisual"></a>'
+        body = '<p>Hi</p><img src="/u/cup-2-869x1024.jpg">'
+        self.assertEqual(send.drop_repeated_featured(top + body), body)
+
+    def test_featured_photo_not_in_the_post_is_kept(self):
+        for other in ("/u/dog.jpg", "/u/IMG-1234.jpg"):
+            content = f'<img src="/u/IMG-9999.jpg" class="webfeedsFeaturedVisual"><img src="{other}">'
+            self.assertEqual(send.drop_repeated_featured(content), content)
+
     def test_large_images_are_capped(self):
         out = send.fit_images('<img src="a" width="1024" height="768"><img src="b" width="100">')
         self.assertEqual(out, '<img width="496" src="a"><img src="b" width="100">')
