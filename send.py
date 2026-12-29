@@ -13,6 +13,7 @@ import base64
 import datetime as dt
 import email.utils
 import html
+import io
 import json
 import os
 import re
@@ -23,6 +24,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from PIL import Image
 
 FEED_URL = "https://themilesman.com/category/newsletter/feed/"
 AUDIENCE_NAME = "Miles Man"
@@ -65,26 +68,62 @@ def due_posts(posts, now, min_age=MIN_AGE, max_age=MAX_AGE):
     return sorted(due, key=lambda p: p["date"])
 
 
-def photo_name(tag):
-    """File name without WordPress's size and copy suffixes."""
-    src = re.search(r'\ssrc="([^"?]+)', tag)
-    name = src.group(1).rsplit("/", 1)[-1].rsplit(".", 1)[0].lower() if src else tag
-    while True:
-        short = re.sub(r"-(\d+x\d+|\d{1,2}|\d{10,})$", "", name)
-        if short == name:
-            return name
-        name = short
+def fetch_image(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "newsletter-sender"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read(15_000_000)
 
 
-def drop_repeated_featured(content):
-    """The feed puts the featured photo above the post. Drop it if the post has it too."""
-    featured = re.search(
-        r"(?:<a\b[^>]*>\s*)?(<img\b[^>]*webfeedsFeaturedVisual[^>]*>)(?:\s*</a>)?", content)
-    if not featured:
+def fingerprint(url, fetch):
+    """(shape, small greyscale copy) of a picture, or None if it cannot be read."""
+    try:
+        with Image.open(io.BytesIO(fetch(url))) as img:
+            return img.width / img.height, img.convert("L").resize((64, 64), Image.LANCZOS).tobytes()
+    except (OSError, ValueError) as e:
+        print(f"warning: could not compare image {url}: {e}")
+        return None
+
+
+def same_picture(a, b):
+    """True for the same picture at another size or compression.
+
+    The limit on the largest difference keeps two similar screenshots apart.
+    """
+    (url_a, print_a), (url_b, print_b) = a, b
+    if url_a == url_b:
+        return True
+    if not print_a or not print_b or abs(print_a[0] / print_b[0] - 1) > 0.02:
+        return False
+    diff = [abs(x - y) for x, y in zip(print_a[1], print_b[1])]
+    return sum(diff) / len(diff) < 4 and max(diff) < 48
+
+
+def drop_repeated_images(content, fetch=fetch_image):
+    """Show every picture once.
+
+    The feed puts the featured photo above the post, so when the post has that
+    picture too, the one in the post's own text is the one kept.
+    """
+    found = list(re.finditer(
+        r"(?:<a\b[^>]*>\s*)?<img\b[^>]*>(?:\s*</a>)?", content))
+    if len(found) < 2:
         return content
-    rest = content[:featured.start()] + content[featured.end():]
-    others = {photo_name(t) for t in re.findall(r"<img\b[^>]*>", rest)}
-    return rest if photo_name(featured.group(1)) in others else content
+    images = []
+    for match in found:
+        src = re.search(r'\ssrc="([^"]+)"', match.group(0))
+        url = html.unescape(src.group(1)) if src else match.group(0)
+        images.append((url, fingerprint(url, fetch)))
+    featured = ["webfeedsFeaturedVisual" in m.group(0) for m in found]
+
+    kept, dropped = [], []
+    for i in sorted(range(len(found)), key=lambda i: (featured[i], i)):
+        if any(same_picture(images[i], images[k]) for k in kept):
+            dropped.append(i)
+        else:
+            kept.append(i)
+    for i in sorted(dropped, reverse=True):
+        content = content[:found[i].start()] + content[found[i].end():]
+    return content
 
 
 def fit_images(content, width=496):
@@ -99,7 +138,7 @@ def fit_images(content, width=496):
     return re.sub(r"<img\b[^>]*>", fix, content)
 
 
-def render(post, template):
+def render(post, template, fetch=fetch_image):
     try:
         local = post["date"].astimezone(ZoneInfo("America/New_York"))
     except ZoneInfoNotFoundError:  # Windows without the tzdata package
@@ -108,7 +147,7 @@ def render(post, template):
         "{{DATE}}": f"{local:%B} {local.day}, {local.year}",
         "{{URL}}": html.escape(post["url"]),
         "{{TITLE}}": html.escape(html.unescape(post["title"])),
-        "{{CONTENT}}": fit_images(drop_repeated_featured(post["content"])),
+        "{{CONTENT}}": fit_images(drop_repeated_images(post["content"], fetch)),
     }
     # One pass, so text inside a post is never treated as a placeholder.
     return re.sub(r"\{\{[A-Z]+\}\}", lambda m: values.get(m.group(0), m.group(0)), template)

@@ -1,14 +1,32 @@
 import datetime as dt
+import io
 import os
 import sys
 import unittest
 from unittest import mock
+
+from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import send  # noqa: E402
 
 NOW = dt.datetime(2030, 1, 2, 12, 0, tzinfo=dt.timezone.utc)
 TEMPLATE = send.TEMPLATE.read_text(encoding="utf-8")
+
+
+def picture(size=(400, 400), flip=False, line=None, quality=90):
+    img = Image.linear_gradient("L").resize((400, 400))
+    if flip:
+        img = img.rotate(90)
+    if line:
+        ImageDraw.Draw(img).rectangle([20, line, 380, line + 14], fill=255)
+    out = io.BytesIO()
+    img.resize(size).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+PICTURES = {"cup-big": picture(), "cup-small": picture((200, 200), quality=60),
+            "other": picture(flip=True), "shot-a": picture(line=40), "shot-b": picture(line=90)}
 
 
 def post(minutes_old=60, pid=1, **extra):
@@ -58,15 +76,22 @@ class Rendering(unittest.TestCase):
         out = send.render(post(content="<p>{{URL}}</p>"), TEMPLATE)
         self.assertIn("<p>{{URL}}</p>", out)
 
-    def test_featured_photo_repeated_in_the_post_is_shown_once(self):
-        top = '<a href="/p"><img src="/u/cup-3-869x1024.jpg" class="webfeedsFeaturedVisual"></a>'
-        body = '<p>Hi</p><img src="/u/cup-2-869x1024.jpg">'
-        self.assertEqual(send.drop_repeated_featured(top + body), body)
+    def test_same_picture_under_another_name_and_size_is_shown_once(self):
+        top = '<a href="/p"><img src="cup-big" class="webfeedsFeaturedVisual"></a>'
+        body = '<p>Hi</p><img src="cup-small">'
+        self.assertEqual(send.drop_repeated_images(top + body, PICTURES.get), body)
 
-    def test_featured_photo_not_in_the_post_is_kept(self):
-        for other in ("/u/dog.jpg", "/u/IMG-1234.jpg"):
-            content = f'<img src="/u/IMG-9999.jpg" class="webfeedsFeaturedVisual"><img src="{other}">'
-            self.assertEqual(send.drop_repeated_featured(content), content)
+    def test_picture_repeated_inside_the_text_is_shown_once(self):
+        out = send.drop_repeated_images('<img src="cup-big"><p>x</p><img src="cup-small">', PICTURES.get)
+        self.assertEqual(out, '<img src="cup-big"><p>x</p>')
+
+    def test_different_pictures_are_all_kept(self):
+        content = '<img src="cup-big" class="webfeedsFeaturedVisual"><img src="other">'
+        self.assertEqual(send.drop_repeated_images(content, PICTURES.get), content)
+
+    def test_screenshots_that_differ_in_one_line_are_both_kept(self):
+        content = '<img src="shot-a"><img src="shot-b">'
+        self.assertEqual(send.drop_repeated_images(content, PICTURES.get), content)
 
     def test_large_images_are_capped(self):
         out = send.fit_images('<img src="a" width="1024" height="768"><img src="b" width="100">')

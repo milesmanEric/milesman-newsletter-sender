@@ -7,6 +7,9 @@ late, so allow 30 minutes or more.
 
 Nothing is sent until the `SEND_MODE` variable below is set to `send`.
 
+Each picture appears once in an email, even if the post holds two copies of it
+under different names or sizes.
+
 ## Setup
 
 1. Create a GitHub repository, for example `milesman-newsletter-sender`, and push
