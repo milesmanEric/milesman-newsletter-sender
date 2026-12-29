@@ -1,0 +1,37 @@
+name: Send newsletter
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # every 15 minutes
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        default: dry-run
+        options: [dry-run, draft, test, send]
+      feed_url:
+        description: Other feed, for testing only
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: send-newsletter
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests
+      - run: python3 send.py
+        env:
+          # Scheduled runs do nothing until the SEND_MODE repository variable is "send"
+          SEND_MODE: ${{ github.event_name == 'schedule' && (vars.SEND_MODE || 'dry-run') || inputs.mode }}
+          FEED_URL: ${{ inputs.feed_url }}
+          MAILCHIMP_API_KEY: ${{ secrets.MAILCHIMP_API_KEY }}
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
