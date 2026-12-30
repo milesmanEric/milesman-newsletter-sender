@@ -46,3 +46,10 @@ Do not also start the Mailchimp RSS draft, or people get every post twice.
 - If a run fails, GitHub emails you. A post older than 24 hours is no longer picked up.
 - GitHub turns off schedules in a public repository after 60 days with no activity
   in it. It emails first; re-enable it under Actions.
+
+## Start on publish
+
+GitHub's schedule can be hours late, so a WordPress snippet ("Email Newsletter posts on publish")
+starts this workflow 16 minutes after a Newsletter post is published, with mode `auto`. `auto`
+follows the `SEND_MODE` variable, the same as a scheduled run. The GitHub key it uses is entered in
+WordPress under Settings, Newsletter trigger. The schedule stays as a backup.

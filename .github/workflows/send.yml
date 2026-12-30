@@ -9,7 +9,7 @@ on:
         description: What to do
         type: choice
         default: dry-run
-        options: [dry-run, draft, test, send]
+        options: [dry-run, draft, test, send, auto]
       feed_url:
         description: Other feed, for testing only
         required: false
@@ -31,8 +31,8 @@ jobs:
       - run: python3 -m unittest discover -s tests
       - run: python3 send.py
         env:
-          # Scheduled runs do nothing until the SEND_MODE repository variable is "send"
-          SEND_MODE: ${{ github.event_name == 'schedule' && (vars.SEND_MODE || 'dry-run') || inputs.mode }}
+          # Scheduled runs and "auto" (WordPress, on publish) do nothing until the SEND_MODE repository variable is "send"
+          SEND_MODE: ${{ (github.event_name == 'schedule' || inputs.mode == 'auto') && (vars.SEND_MODE || 'dry-run') || inputs.mode }}
           FEED_URL: ${{ inputs.feed_url }}
           MAILCHIMP_API_KEY: ${{ secrets.MAILCHIMP_API_KEY }}
           TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
